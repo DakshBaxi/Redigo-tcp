@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -94,9 +95,9 @@ func (s *Store) Setwithttl(key, value string, ttlSeconds int64) {
 
 // get returns a value if present and not expired
 func (s *Store) Get(key string) (string, bool) {
-	s.mu.RLock()
+	s.mu.Lock()
 
-	defer s.mu.RUnlock()
+	defer s.mu.Unlock()
 	e, ok := s.data[key]
 	if !ok {
 		s.reads++
@@ -111,6 +112,37 @@ func (s *Store) Get(key string) (string, bool) {
 	s.data[key] = e
 	s.reads++
 	return e.Value, true
+} 
+
+func (s *Store) IncrBy(key string, delta int64) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now().Unix()
+	e, ok := s.data[key]
+	if ok && e.ExpiresAt != 0 && e.ExpiresAt < now {
+		ok, e = false, Entry{} // expired: treat as new
+	}
+	var num int64
+	var err error
+	if ok {
+		// 1. READ: turn e.Value into a number, return the error if it isn't one
+		num, err = strconv.ParseInt(e.Value, 10, 64)
+		if err != nil {
+			return 0,err
+		}
+	} else {
+		s.ensureCapacity()
+	}
+
+	// 2. MODIFY: add delta to num
+	num += delta
+
+	// 3. WRITE: update e.Value and e.LastAccess, then save e in s.data
+	newVal := strconv.FormatInt(num, 10)
+	s.data[key] = Entry{Value: newVal, ExpiresAt: 0,LastAccess: now}
+	s.writes++
+	return num, nil
 }
 
 // Del key if it exist and return whether it was removed.
@@ -172,7 +204,7 @@ func (s *Store) CleanupExpired() int {
 			delete(s.data, i)
 			removed++
 			s.evictions++
-		}
+		}	
 	}
 	return removed
 }
@@ -188,8 +220,7 @@ func (s *Store) Keys() []string {
 	return res
 }
 
-// DumpCommands returns a slice of text commands that reconstruct the DB.
-// This is similar to AOF contents, but generated from current in-memory state.
+
 func (s *Store) DumpCommands() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

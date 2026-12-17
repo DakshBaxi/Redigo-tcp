@@ -48,9 +48,6 @@ func cmdTTL(conn net.Conn, s *store.Store, args []string) {
 	}
 	key := args[0]
 	ttl := s.TTL(key)
-	// Redis semantics:
-	// -2: key does not exist
-	// -1: exists, no ttl
 	fmt.Fprintf(conn, ":%d\r\n", ttl)
 }
 
@@ -161,30 +158,13 @@ func cmdINCR(conn net.Conn, s *store.Store, args []string) {
 	key := args[0]
 
 	// Get current value
-	val, ok := s.Get(key)
-	var num int64
-	var err error
-
-	if !ok {
-		// New counter → treat as 0
-		num = 1 // Because INCR increments once
-		s.Set(key, "1")
-		appendAOF("SET", key, "1")
-		fmt.Fprintf(conn, ":%d\r\n", num)
+	num, err := s.IncrBy(key, 1)
+	if err != nil {
+		fmt.Fprintf(conn, "-ERR value is not an integer or out of range\r\n")
 		return
-	} else {
-		num, err = strconv.ParseInt(val, 10, 64)
-		if err != nil {
-			fmt.Fprintf(conn, "-ERR value is not an integer or out of range\r\n")
-			return
-		}
 	}
-
-	num++ // increment
-
-	newVal := strconv.FormatInt(num, 10)
-	s.Set(key, newVal)
-	appendAOF("SET", key, newVal)
+	appendAOF("SET", key, strconv.FormatInt(num, 10))
+	
 
 	// Redis returns the new value as integer reply
 	fmt.Fprintf(conn, ":%d\r\n", num)
@@ -197,27 +177,17 @@ func cmdDECR(conn net.Conn, s *store.Store, args []string) {
 	}
 	key := args[0]
 
-	val, ok := s.Get(key)
-	var num int64
-	var err error
-
-	if !ok {
-		num = 0
-	} else {
-		num, err = strconv.ParseInt(val, 10, 64)
-		if err != nil {
-			fmt.Fprintf(conn, "-ERR value is not an integer or out of range\r\n")
-			return
-		}
+	// Get current value
+	num, err := s.IncrBy(key, 1)
+	if err != nil {
+		fmt.Fprintf(conn, "-ERR value is not an integer or out of range\r\n")
+		return
 	}
+	appendAOF("SET", key, strconv.FormatInt(num, 10))
+	
 
-	num-- // decrement
-
-	newVal := strconv.FormatInt(num, 10)
-	s.Set(key, newVal)
-	appendAOF("SET", key, newVal)
-
-	fmt.Fprintf(conn, ":%d\r\n", num)
+	// Redis returns the new value as integer reply
+	fmt.Fprintf(conn, ":%d\r\n", num);
 }
 
 
