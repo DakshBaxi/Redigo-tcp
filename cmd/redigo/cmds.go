@@ -178,7 +178,7 @@ func cmdDECR(conn net.Conn, s *store.Store, args []string) {
 	key := args[0]
 
 	// Get current value
-	num, err := s.IncrBy(key, 1)
+	num, err := s.IncrBy(key, -1)
 	if err != nil {
 		fmt.Fprintf(conn, "-ERR value is not an integer or out of range\r\n")
 		return

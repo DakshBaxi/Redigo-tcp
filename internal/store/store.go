@@ -139,8 +139,9 @@ func (s *Store) IncrBy(key string, delta int64) (int64, error) {
 	num += delta
 
 	// 3. WRITE: update e.Value and e.LastAccess, then save e in s.data
-	newVal := strconv.FormatInt(num, 10)
-	s.data[key] = Entry{Value: newVal, ExpiresAt: 0,LastAccess: now}
+	e.Value = strconv.FormatInt(num, 10)
+	e.LastAccess = now
+	s.data[key] = e
 	s.writes++
 	return num, nil
 }
@@ -245,6 +246,12 @@ func (s *Store) DumpCommands() []string {
 return cmds
 }
 
+// ReplaceWith swaps in all data from src, so deleted keys disappear too
+func (s *Store) ReplaceWith(src *Store) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data = src.data
+}
 
 // HelpText returns a small help message for the client.
 func HelpText() string {

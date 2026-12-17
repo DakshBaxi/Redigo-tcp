@@ -49,8 +49,8 @@ func main() {
 		go handleReplicaClient(conn, s)
 	}
 }
-
 func syncOnce(primaryAddr string, s *store.Store) error {
+	// 1. Connect to the main server
 	log.Printf("sync: connecting to primary %s ...", primaryAddr)
 	conn, err := net.Dial("tcp", primaryAddr)
 	if err != nil {
@@ -58,46 +58,44 @@ func syncOnce(primaryAddr string, s *store.Store) error {
 	}
 	defer conn.Close()
 
-	// Send DUMPALL
+	// 2. Ask for all of its data
 	fmt.Fprintf(conn, "DUMPALL\r\n")
 
+	// 3. Read line by line until the end marker "."
 	reader := bufio.NewReader(conn)
-
 	var lines []string
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			return fmt.Errorf("read from primary: %w", err)
 		}
-		line = strings.TrimSpace(line)
+		line = strings.TrimSpace(strings.TrimPrefix(line, ">")) // CHANGED: remove the "> " prompt
 		if line == "." {
 			break
 		}
 		if line == "" {
 			continue
 		}
-		
-		if strings.HasPrefix(line, "+OK") || strings.HasPrefix(line, "Supports ") || strings.HasPrefix(line, "Type HELP") || line == ">" {
+		// skip the welcome banner
+		if strings.HasPrefix(line, "+OK") || strings.HasPrefix(line, "Supports ") || strings.HasPrefix(line, "Type HELP") {
 			continue
 		}
 		lines = append(lines, line)
 	}
-
-	// Apply snapshot to local store
 	log.Printf("sync: received %d commands", len(lines))
 
-
+	// 4. Build a fresh store from those commands
 	newStore := store.New()
 	for _, cmdLine := range lines {
 		applySnapshotCommand(newStore, cmdLine)
 	}
-
-	replaceStoreData(s, newStore)
+
+	// 5. Swap the old data for the new data
+	s.ReplaceWith(newStore) // CHANGED: was replaceStoreData(s, newStore)
 
 	log.Printf("sync: applied snapshot")
 	return nil
 }
-
 // applySnapshotCommand parses a single replay line like: "SET k v", "SETEX k ttl v", "RPUSH k v1 v2"
 func applySnapshotCommand(s *store.Store, line string) {
 	parts := strings.Fields(line)
@@ -137,13 +135,7 @@ func parseInt64(sval string) (int64, error) {
 	return n, err
 }
 
-// replaceStoreData copies contents from src to dst
-func replaceStoreData(dst, src *store.Store) {
-	cmds := src.DumpCommands()
-	for _, line := range cmds {
-		applySnapshotCommand(dst, line)
-	}
-}
+
 // handleReplicaClient: like primary, but READ ONLY.
 func handleReplicaClient(conn net.Conn, s *store.Store) {
 	defer conn.Close()
